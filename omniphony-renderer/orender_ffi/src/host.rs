@@ -230,3 +230,83 @@ pub unsafe extern "C" fn orender_prepare_filters(
     }))
     .unwrap_or(-3)
 }
+
+/// Inspect a prepared external binaural stage after rendering its first block.
+/// Set bit 0 for an HRIR load error, bit 1 for a selected but missing BRIR,
+/// bit 2 for a resident BRIR. Negative for an invalid handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_ear_status(r: *const OrenderRenderer) -> i32 {
+    if r.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller holds a live session.
+        let control = unsafe { &*r.cast::<Engine>() }.renderer_control();
+        let hrir = control.binaural_hrir_status();
+        let brir = control.binaural_brir_status();
+        i32::from(hrir.error.is_some())
+            | (i32::from(brir.error.is_some() || (!brir.path.is_empty() && brir.loaded.is_none()))
+                << 1)
+            | (i32::from(brir.loaded.is_some()) << 2)
+    }))
+    .unwrap_or(-1)
+}
+
+/// Read the next diagnostic into a nul-terminated UTF-8 buffer, advancing
+/// the caller's sequence. Start at zero. Returns 0 for no records, 1 for
+/// errors, 2 for warnings, 3 for info, 4 otherwise. Call off the audio thread.
+/// The cursor and buffer must be writable, disjoint, and live for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_read_log(
+    cursor: *mut u64,
+    buf: *mut std::ffi::c_char,
+    capacity: usize,
+) -> i32 {
+    if cursor.is_null() || buf.is_null() || capacity < 2 {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: non-null, exclusively owned by the caller.
+        let cursor = unsafe { &mut *cursor };
+        let Some(record) = orender_engine::live_records_since(*cursor)
+            .into_iter()
+            .min_by_key(|r| r.seq)
+        else {
+            return 0;
+        };
+        let message = format!("{}: {}", record.target, record.message);
+        let mut size = (capacity - 1).min(message.len());
+        while !message.is_char_boundary(size) {
+            size -= 1;
+        }
+        // SAFETY: the caller's independent buffer holds at least size + 1 bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(message.as_ptr(), buf.cast::<u8>(), size);
+            buf.add(size).write(0);
+        }
+        *cursor = record.seq;
+        match record.level.as_str() {
+            "error" => 1,
+            "warn" => 2,
+            "info" => 3,
+            _ => 4,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[test]
+fn log_cursor_never_writes_past_capacity() {
+    let mut buf = [42; 9];
+    let mut seq = 0;
+    super::init_logging();
+    log::error!("measurement 音 test");
+    // SAFETY: the actual array is larger than the region offered.
+    let result = unsafe { orender_read_log(&mut seq, buf.as_mut_ptr(), 8) };
+    assert!(result > 0 && seq > 0 && buf[..8].contains(&0));
+    assert_eq!(buf[8], 42);
+    assert_eq!(
+        unsafe { orender_read_log(&mut seq, buf.as_mut_ptr(), 1) },
+        -1
+    );
+}

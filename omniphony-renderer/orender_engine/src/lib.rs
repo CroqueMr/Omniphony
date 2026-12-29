@@ -72,3 +72,6 @@ pub use virtual_bed::{build_virtual_bed_events, build_virtual_bed_objects};
 pub fn init_live_logging(level: log::LevelFilter, json: bool) -> Result<(), log::SetLoggerError> {
     live_log::init_logger(level, json)
 }
+
+/// Shared log cursor for native hosts without the OSC transport.
+pub use live_log::records_since as live_records_since;

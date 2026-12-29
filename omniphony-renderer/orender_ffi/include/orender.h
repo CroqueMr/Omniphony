@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 14
+#define ORENDER_ABI_MINOR 15
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -523,6 +523,17 @@ int32_t orender_prepare_filters(struct OrenderRenderer *r,
                                 const float *const *taps,
                                 const uint32_t *lengths,
                                 uint32_t count);
+
+// Inspect a prepared external binaural stage after rendering its first block.
+// Set bit 0 for an HRIR load error, bit 1 for a selected but missing BRIR,
+// bit 2 for a resident BRIR. Negative for an invalid handle.
+int32_t orender_ear_status(const struct OrenderRenderer *r);
+
+// Read the next diagnostic into a nul-terminated UTF-8 buffer, advancing
+// the caller's sequence. Start at zero. Returns 0 for no records, 1 for
+// errors, 2 for warnings, 3 for info, 4 otherwise. Call off the audio thread.
+// The cursor and buffer must be writable, disjoint, and live for this call.
+int32_t orender_read_log(uint64_t *cursor, char *buf, uintptr_t capacity);
 
 #ifdef __cplusplus
 }  // extern "C"

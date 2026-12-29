@@ -165,3 +165,11 @@ channel uses the identity response. All nonempty FIRs are validated, resampled
 and prepared synchronously. Discard the renderer if preparation fails. As with
 all DSP, read the latency after the first processed block. Headphone output
 cannot apply a speaker bank. The function does not open a device or a port.
+
+## Embedded stage preparation and diagnostics (ABI 0.15)
+
+Set `synchronous_stages` to `on` before feeding headphone input if the
+host cannot change its presentation latency mid-stream. The default stays
+asynchronous. Read `orender_ear_status` after processing and forward
+diagnostics via `orender_read_log` from the host control thread. The log
+is process-wide and bounded. Each consumer owns its sequence number.
