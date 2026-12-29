@@ -185,3 +185,48 @@ mod tests {
         }
     }
 }
+
+/// Install a speaker correction bank once, before the first packet. Each
+/// channel is in orender_channel_layout order. A zero length means unity.
+/// Copies all taps. Return 0 on success. On failure discard this instance.
+/// Safety: exclusive live handle, two readable arrays of count elements and
+/// a readable array of lengths[i] finite f32 samples for each nonempty entry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_prepare_filters(
+    r: *mut OrenderRenderer,
+    rate: u32,
+    taps: *const *const f32,
+    lengths: *const u32,
+    count: u32,
+) -> i32 {
+    if r.is_null()
+        || taps.is_null()
+        || lengths.is_null()
+        || !(1..=64).contains(&count)
+        || !(8000..=192000).contains(&rate)
+    {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: all array lengths are part of the call contract.
+        let engine = unsafe { &mut *r.cast::<Engine>() };
+        let ptrs = unsafe { std::slice::from_raw_parts(taps, count as usize) };
+        let lengths = unsafe { std::slice::from_raw_parts(lengths, count as usize) };
+        let mut bank: Vec<&[f32]> = Vec::with_capacity(count as usize);
+        for (&ptr, &len) in ptrs.iter().zip(lengths) {
+            if len == 0 {
+                bank.push(&[]);
+            } else if ptr.is_null() || len > rate * 4 {
+                return -1;
+            } else {
+                // SAFETY: the corresponding nonempty entry is readable.
+                bank.push(unsafe { std::slice::from_raw_parts(ptr, len as usize) });
+            }
+        }
+        match engine.prepare_filters(rate, &bank) {
+            Ok(()) => 0,
+            Err(_) => -2,
+        }
+    }))
+    .unwrap_or(-3)
+}

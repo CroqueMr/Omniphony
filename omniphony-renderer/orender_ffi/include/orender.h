@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 13
+#define ORENDER_ABI_MINOR 14
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -512,6 +512,17 @@ int32_t orender_render_pcm(struct OrenderRenderer *r,
 // metadata payload. Pass NULL or zero capacity to stop collecting.
 // Call from the render thread between packets, never concurrently with decode.
 uint32_t orender_read_objects(struct OrenderRenderer *r, struct OrenderObject *out, uint32_t cap);
+
+// Install a speaker correction bank once, before the first packet. Each
+// channel is in orender_channel_layout order. A zero length means unity.
+// Copies all taps. Return 0 on success. On failure discard this instance.
+// Safety: exclusive live handle, two readable arrays of count elements and
+// a readable array of lengths[i] finite f32 samples for each nonempty entry.
+int32_t orender_prepare_filters(struct OrenderRenderer *r,
+                                uint32_t rate,
+                                const float *const *taps,
+                                const uint32_t *lengths,
+                                uint32_t count);
 
 #ifdef __cplusplus
 }  // extern "C"

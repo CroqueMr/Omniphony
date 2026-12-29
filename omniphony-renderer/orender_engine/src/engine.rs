@@ -518,6 +518,29 @@ impl Engine {
             .output_channel_mapping
     }
 
+    /// Supply per-output FIRs, in the renderer's channel order, before
+    /// playback. An empty slice leaves an output at unity.
+    pub fn prepare_filters(&mut self, rate: u32, taps: &[&[f32]]) -> Result<()> {
+        use renderer::output_correction::{FilterSamples, FilterSource, OutputFilters};
+        if taps.len() != self.renderer.output_channel_count() {
+            bail!("filter count does not match layout");
+        }
+        let mut sources = Vec::with_capacity(taps.len());
+        for samples in taps {
+            sources.push(if samples.is_empty() {
+                None
+            } else {
+                let fir = FilterSamples::new(rate, samples.to_vec(), self.sample_rate)
+                    .map_err(|e| anyhow!(e))?;
+                Some(FilterSource::Samples(Arc::new(fir)))
+            });
+        }
+        if !self.renderer.prepare_output_filters(OutputFilters::new(sources)) {
+            bail!("speaker correction was not prepared");
+        }
+        Ok(())
+    }
+
     /// Have the binaural stages build their filters on the render path
     /// instead of in the background: for an offline render, where nothing
     /// waits on the output and a filter that lands whenever its worker is

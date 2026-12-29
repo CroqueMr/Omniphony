@@ -231,7 +231,8 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 // 12: added the `heard_us` key of orender_set_option (where the listener is,
 //     relayed to OSC clients as /omniphony/playout/heard).
 // 13: host PCM, render rate and local object monitoring.
-pub const ORENDER_ABI_MINOR: u32 = 13;
+// 14: prepare a complete speaker correction bank before playback.
+pub const ORENDER_ABI_MINOR: u32 = 14;
 
 mod host;
 pub use host::*;

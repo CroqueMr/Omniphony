@@ -156,3 +156,12 @@ at end of input. Enable this before the first packet. The default stays off.
 Date the output from sample counts, without adding a separate JOC correction.
 A first sub-frame no longer than the reconstruction delay retains native
 timing. PCM, IEC and speaker/headphone processing delays are independent.
+
+## Host speaker correction (ABI 0.14)
+
+An optional host calls orender_prepare_filters once, after layout selection
+and before input. Supply channels in orender_channel_layout order. An empty
+channel uses the identity response. All nonempty FIRs are validated, resampled
+and prepared synchronously. Discard the renderer if preparation fails. As with
+all DSP, read the latency after the first processed block. Headphone output
+cannot apply a speaker bank. The function does not open a device or a port.
