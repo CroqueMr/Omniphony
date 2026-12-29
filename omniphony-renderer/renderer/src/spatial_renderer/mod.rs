@@ -518,6 +518,44 @@ impl SpatialRenderer {
         samples
     }
 
+    /// Prepare a complete correction bank off the render path. Hosts must
+    /// discard this renderer on failure. Never start a partial correction.
+    pub fn prepare_output_filters(
+        &mut self,
+        filters: crate::output_correction::OutputFilters,
+    ) -> bool {
+        let n = self.speaker_stage.num_speakers;
+        if self.has_rendered_frame
+            || !self.output_is_speaker_array()
+            || !filters.any()
+            || filters.sources.len() != n
+        {
+            return false;
+        }
+        self.output_correction.set_synchronous_builds(true);
+        self.output_correction.ensure(&filters, true, n);
+        self.output_correction
+            .set_synchronous_builds(self.synchronous_stage_builds);
+        let status = self.control.output_correction_status();
+        if status.generation != filters.generation
+            || status.sample_rate != self.sample_rate
+            || status.outputs.len() != n
+            || status.outputs.iter().zip(filters.sources.iter()).any(
+                |(status, source)| match (status, source) {
+                    (None, None) => false,
+                    (Some(s), Some(_)) => s.taps == 0 || s.error.is_some(),
+                    _ => true,
+                },
+            )
+        {
+            return false;
+        }
+        let mut live = self.control.live.write();
+        live.output_filters = filters;
+        live.options.output_correction = true;
+        true
+    }
+
     /// Build the speaker stage's band engines (per-band gain tables, crossover
     /// bank, unified table) for the active topology and the live options now,
     /// instead of on the first [`Self::render_frame`], on the calling thread

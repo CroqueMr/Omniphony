@@ -230,7 +230,14 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 //     the last call returned); orender_process now reads its pts_us argument.
 // 12: added the `heard_us` key of orender_set_option (where the listener is,
 //     relayed to OSC clients as /omniphony/playout/heard).
-pub const ORENDER_ABI_MINOR: u32 = 12;
+// 13: host PCM, render rate and local object monitoring.
+// 14: prepare a complete speaker correction bank before playback.
+// 15: synchronous binaural preparation, effective source and diagnostic log queries.
+// 16: private measurement channel for a host-owned renderer.
+pub const ORENDER_ABI_MINOR: u32 = 17;
+
+mod host;
+pub use host::*;
 
 /// Speaker-position labels written by `orender_channel_layout` and
 /// `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -1519,6 +1526,10 @@ pub extern "C" fn orender_build_id() -> *const c_char {
 ///   `render.decode_thread` option (config.yaml, Studio, OSC), which the
 ///   engine then follows at packet boundaries, winding the thread down a
 ///   packet per call when it is turned off mid-stream.
+/// - `align_joc` = `on` | `off` (default off): before input, request that the
+///   Dolby bridge trim JOC reconstruction priming and emit the displaced tail
+///   on an empty raw packet. A negative result means unavailable. A host must
+///   drain at EOF and date audio from cumulative samples, never packet arrival.
 /// - `heard_us` = a decimal integer (ABI 0.12): where the listener is, in the
 ///   microseconds `*out_pts_us` counts — so from 0 after `orender_reset`. A
 ///   host that buffers the rendered audio plays it later than it renders it;
@@ -1558,6 +1569,17 @@ pub unsafe extern "C" fn orender_set_option(
                     }
                 }
             }
+            "synchronous_stages" => match value {
+                "on" | "off" => {
+                    engine.set_synchronous_stage_builds(value == "on");
+                    0
+                }
+                _ => -2,
+            },
+            "align_joc" => match value {
+                "on" | "off" if engine.set_align_joc(value == "on") => 0,
+                _ => -2,
+            },
             "heard_us" => match value.trim().parse::<i64>() {
                 Ok(us) => {
                     engine.set_heard_us(us);

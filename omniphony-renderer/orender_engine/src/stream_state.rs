@@ -667,6 +667,28 @@ impl StreamState {
         self.shown_fixed = 0;
     }
 
+    /// Visit only declared object channels, after the fixed bed prefix.
+    pub(crate) fn visit_objects(
+        &self,
+        peaks: &[f32],
+        mut visit: impl FnMut(u32, &ObjectMeta, f32),
+    ) {
+        for ((&id, object), channel) in self
+            .shown_ids
+            .iter()
+            .zip(self.shown.iter().skip(self.shown_fixed))
+            .zip(self.shown_channels.iter().skip(self.shown_fixed))
+        {
+            let peak = channel
+                .and_then(|ch| peaks.get(ch))
+                .copied()
+                .unwrap_or(-1.0);
+            if !object.fixed {
+                visit(id, object, peak);
+            }
+        }
+    }
+
     /// The objects an object frame last showed.
     pub fn shown_objects(&self) -> &[ObjectMeta] {
         &self.shown

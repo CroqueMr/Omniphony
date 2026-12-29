@@ -123,3 +123,63 @@ from the drain.
 3. If breaking: expect the soname to change; update packaging (`PKGBUILD`
    symlinks) and warn mpv-omniphony (bundled lib name changes).
 4. `cargo test -p orender_ffi` + run `examples/smoke.c` (CI does both).
+
+## Local host input and monitoring (ABI 0.13)
+
+Probe for each symbol before use. The session, buffers and monitor subscription
+belong to one render thread. A host that requests neither feature retains
+the existing packet path and need not start a control server.
+
+* orender_render_rate returns the stream rate used by the renderer.
+* orender_render_pcm accepts interleaved floats and an explicit fixed layout.
+  It delegates to the same PCM rendering path as the standalone renderer.
+  A reset separates host PCM and compressed input. Unknown or duplicate
+  channels, non-finite samples and undersized output are rejected.
+* To compensate fixed DSP delay in a finite file, discard that many samples
+  at the beginning, complete the usual packet and decoder drains, then call
+  orender_render_pcm with both inputs null and zero channels for precisely
+  that many frames. Drop output beyond the requested duration on short files.
+  Never render this tail on a seek or also adjust the presentation time.
+* orender_read_objects subscribes to the same object declarations and
+  channel bindings as the OSC view. Poll on the session owner and publish
+  a bounded copy to other threads. A negative peak means no measured input.
+  It does not imply silence. Static channel beds are never scene objects.
+  Unsubscribe by passing zero capacity. A reset invalidates previous poses.
+
+The tests host::tests in orender_ffi exercise the input contract. End-to-end
+consumers should include a stream shorter than the binaural latency, a
+fixed bed and a genuine object presentation.
+
+For raw E-AC-3 only, the optional align_joc key requests that a supporting
+bridge remove the QMF reconstruction delay and return the displaced samples
+at end of input. Enable this before the first packet. The default stays off.
+Date the output from sample counts, without adding a separate JOC correction.
+A first sub-frame no longer than the reconstruction delay retains native
+timing. PCM, IEC and speaker/headphone processing delays are independent.
+
+## Host speaker correction (ABI 0.14)
+
+An optional host calls orender_prepare_filters once, after layout selection
+and before input. Supply channels in orender_channel_layout order. An empty
+channel uses the identity response. All nonempty FIRs are validated, resampled
+and prepared synchronously. Discard the renderer if preparation fails. As with
+all DSP, read the latency after the first processed block. Headphone output
+cannot apply a speaker bank. The function does not open a device or a port.
+
+## Embedded stage preparation and diagnostics (ABI 0.15)
+
+Set `synchronous_stages` to `on` before feeding headphone input if the
+host cannot change its presentation latency mid-stream. The default stays
+asynchronous. Read `orender_ear_status` after processing and forward
+diagnostics via `orender_read_log` from the host control thread. The log
+is process-wide and bounded. Each consumer owns its sequence number.
+
+## Local measurement channel (ABI 0.16)
+
+Create a separate speaker renderer without network control. The caller owns
+a single measurement channel on it. Send only discovery, begin, sweep,
+status, stop and end requests as specified in the measurement protocol.
+Drive PCM silence continuously and poll the lease from the control thread.
+Discard pending device output on interruption. Complete a measurement
+only after playout. Close the channel before destroying the renderer.
+Network sessions remain separate and keep the original peer checks.

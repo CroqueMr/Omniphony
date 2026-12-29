@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 12
+#define ORENDER_ABI_MINOR 17
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -76,9 +76,14 @@ enum OrenderChannelLabel
 typedef uint8_t OrenderChannelLabel;
 #endif // __cplusplus
 
+// Opaque host measurement channel. Only one owner per dedicated renderer.
+typedef struct OrenderMeasure OrenderMeasure;
+
 // Opaque handle to a decode→render session. Created by `orender_create`,
 // freed by `orender_destroy`. Internally an engine session.
 typedef struct OrenderRenderer OrenderRenderer;
+
+typedef struct OrenderTracking OrenderTracking;
 
 // Session configuration passed to `orender_create`. All `*const c_char`
 // fields are UTF-8, nul-terminated, and may be NULL (treated as "unset").
@@ -136,6 +141,20 @@ typedef struct OrenderConfig {
     // OSC monitoring target host.
     const char *osc_host;
 } OrenderConfig;
+
+// Latest dynamic object in native coordinates. Peak is the input's absolute
+// linear peak over the block, before the metadata gain in dB. A negative peak
+// indicates that no channel was mapped. Polar coordinates match the OSC API.
+typedef struct OrenderObject {
+    uint32_t id;
+    float x;
+    float y;
+    float z;
+    float gain_db;
+    float peak;
+    uint32_t polar;
+    uint32_t muted;
+} OrenderObject;
 
 #ifdef __cplusplus
 extern "C" {
@@ -458,6 +477,10 @@ const char *orender_build_id(void);
 //   `render.decode_thread` option (config.yaml, Studio, OSC), which the
 //   engine then follows at packet boundaries, winding the thread down a
 //   packet per call when it is turned off mid-stream.
+// - `align_joc` = `on` | `off` (default off): before input, request that the
+//   Dolby bridge trim JOC reconstruction priming and emit the displaced tail
+//   on an empty raw packet. A negative result means unavailable. A host must
+//   drain at EOF and date audio from cumulative samples, never packet arrival.
 // - `heard_us` = a decimal integer (ABI 0.12): where the listener is, in the
 //   microseconds `*out_pts_us` counts — so from 0 after `orender_reset`. A
 //   host that buffers the rendered audio plays it later than it renders it;
@@ -466,6 +489,92 @@ const char *orender_build_id(void);
 //   when it is heard rather than when it was rendered. The engine holds
 //   nothing back. A host that never sets it changes nothing.
 int orender_set_option(struct OrenderRenderer *r, const char *key, const char *value);
+
+// Rate of the last rendered block in Hz. Before rendering, the configured rate.
+// Zero for an invalid handle.
+uint32_t orender_render_rate(const struct OrenderRenderer *r);
+
+// Render one block of interleaved host PCM, using the configured sample rate.
+// A channel is a distinct fixed OrenderChannelLabel in the range 0..23.
+// Reset between encoded and PCM streams. For the renderer's delayed output,
+// after the last drain call with both input pointers NULL and channels zero,
+// passing the delay as frames (in blocks of at most 16384 if needed). This is
+// independent of decoder drain. Do not feed delayed output after a seek.
+// Returns the number of frames written, -1 for invalid arguments, -2 for
+// render failure. Check capacity before calling: frames * output channels.
+// Safety: valid exclusive session, non-overlapping readable input/labels
+// and writable output buffers of the lengths given.
+int32_t orender_render_pcm(struct OrenderRenderer *r,
+                           const float *pcm,
+                           uint32_t frames,
+                           const uint8_t *labels,
+                           uint32_t channels,
+                           float *out,
+                           uintptr_t cap);
+
+// Opt in by supplying a writable buffer for cap entries. Returns the number
+// written (at most cap). The first call subscribes from the next rendered
+// metadata payload. Pass NULL or zero capacity to stop collecting.
+// Call from the render thread between packets, never concurrently with decode.
+uint32_t orender_read_objects(struct OrenderRenderer *r, struct OrenderObject *out, uint32_t cap);
+
+// Install a speaker correction bank once, before the first packet. Each
+// channel is in orender_channel_layout order. A zero length means unity.
+// Copies all taps. Return 0 on success. On failure discard this instance.
+// Safety: exclusive live handle, two readable arrays of count elements and
+// a readable array of lengths[i] finite f32 samples for each nonempty entry.
+int32_t orender_prepare_filters(struct OrenderRenderer *r,
+                                uint32_t rate,
+                                const float *const *taps,
+                                const uint32_t *lengths,
+                                uint32_t count);
+
+// Inspect a prepared external binaural stage after rendering its first block.
+// Set bit 0 for an HRIR load error, bit 1 for a selected but missing BRIR,
+// bit 2 for a resident BRIR. Negative for an invalid handle.
+int32_t orender_ear_status(const struct OrenderRenderer *r);
+
+// Read the next diagnostic into a nul-terminated UTF-8 buffer, advancing
+// the caller's sequence. Start at zero. Returns 0 for no records, 1 for
+// errors, 2 for warnings, 3 for info, 4 otherwise. Call off the audio thread.
+// The cursor and buffer must be writable, disjoint, and live for this call.
+int32_t orender_read_log(uint64_t *cursor, char *buf, uintptr_t capacity);
+
+// Create a local channel on a dedicated, network-disabled speaker renderer.
+// Close it before destroying that renderer. Never call on the audio thread.
+// The host must confirm the output, user consent and sweep level separately.
+struct OrenderMeasure *orender_measure_open(const struct OrenderRenderer *r);
+
+// Poll the lease with a null request and zero length. Otherwise exchange one
+// JSON request, returning the number of response bytes or -1 on failure.
+// The host must provide a 65536-byte reply buffer before sending a command.
+// The request, reply and channel must not overlap. Calls are serialized.
+int32_t orender_measure_exchange(struct OrenderMeasure *channel,
+                                 const uint8_t *request,
+                                 uintptr_t len,
+                                 uint8_t *reply,
+                                 uintptr_t capacity);
+
+// Cancel active signals and release a channel exactly once. Null is accepted.
+void orender_measure_close(struct OrenderMeasure *channel);
+
+// Obtain a weak tracker control before handing the engine to playback.
+// Its query and recenter calls may run on a separate control thread.
+// Release with orender_tracking_close after the last control call.
+struct OrenderTracking *orender_tracking_open(const struct OrenderRenderer *r);
+
+// Select the supplied tracker helper on a binaural stream (1 Nx, 2 Sony).
+// Returns 1 if accepted. This does not imply a pose has arrived.
+int32_t orender_tracking_select(const struct OrenderTracking *handle, uint8_t source);
+
+// Tracker state. 0 off, 1 awaiting a pose, 2 fresh, 3 stale. Negative if unavailable.
+int32_t orender_tracking_state(const struct OrenderTracking *handle);
+
+// Set forward for this stream only. 1 on success. Never uses a stale pose.
+int32_t orender_tracking_recenter(const struct OrenderTracking *handle);
+
+// Release a tracker control, once. Null is a no-op.
+void orender_tracking_close(struct OrenderTracking *handle);
 
 #ifdef __cplusplus
 }  // extern "C"
