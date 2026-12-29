@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 12
+#define ORENDER_ABI_MINOR 13
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -136,6 +136,20 @@ typedef struct OrenderConfig {
     // OSC monitoring target host.
     const char *osc_host;
 } OrenderConfig;
+
+// Latest dynamic object in native coordinates. Peak is the input's absolute
+// linear peak over the block, before the metadata gain in dB. A negative peak
+// indicates that no channel was mapped. Polar coordinates match the OSC API.
+typedef struct OrenderObject {
+    uint32_t id;
+    float x;
+    float y;
+    float z;
+    float gain_db;
+    float peak;
+    uint32_t polar;
+    uint32_t muted;
+} OrenderObject;
 
 #ifdef __cplusplus
 extern "C" {
@@ -466,6 +480,34 @@ const char *orender_build_id(void);
 //   when it is heard rather than when it was rendered. The engine holds
 //   nothing back. A host that never sets it changes nothing.
 int orender_set_option(struct OrenderRenderer *r, const char *key, const char *value);
+
+// Rate of the last rendered block in Hz. Before rendering, the configured rate.
+// Zero for an invalid handle.
+uint32_t orender_render_rate(const struct OrenderRenderer *r);
+
+// Render one block of interleaved host PCM, using the configured sample rate.
+// A channel is a distinct fixed OrenderChannelLabel in the range 0..23.
+// Reset between encoded and PCM streams. For the renderer's delayed output,
+// after the last drain call with both input pointers NULL and channels zero,
+// passing the delay as frames (in blocks of at most 16384 if needed). This is
+// independent of decoder drain. Do not feed delayed output after a seek.
+// Returns the number of frames written, -1 for invalid arguments, -2 for
+// render failure. Check capacity before calling: frames * output channels.
+// Safety: valid exclusive session, non-overlapping readable input/labels
+// and writable output buffers of the lengths given.
+int32_t orender_render_pcm(struct OrenderRenderer *r,
+                           const float *pcm,
+                           uint32_t frames,
+                           const uint8_t *labels,
+                           uint32_t channels,
+                           float *out,
+                           uintptr_t cap);
+
+// Opt in by supplying a writable buffer for cap entries. Returns the number
+// written (at most cap). The first call subscribes from the next rendered
+// metadata payload. Pass NULL or zero capacity to stop collecting.
+// Call from the render thread between packets, never concurrently with decode.
+uint32_t orender_read_objects(struct OrenderRenderer *r, struct OrenderObject *out, uint32_t cap);
 
 #ifdef __cplusplus
 }  // extern "C"

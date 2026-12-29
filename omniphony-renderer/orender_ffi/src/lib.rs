@@ -230,7 +230,11 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 //     the last call returned); orender_process now reads its pts_us argument.
 // 12: added the `heard_us` key of orender_set_option (where the listener is,
 //     relayed to OSC clients as /omniphony/playout/heard).
-pub const ORENDER_ABI_MINOR: u32 = 12;
+// 13: host PCM, render rate and local object monitoring.
+pub const ORENDER_ABI_MINOR: u32 = 13;
+
+mod host;
+pub use host::*;
 
 /// Speaker-position labels written by `orender_channel_layout` and
 /// `orender_bed_layout` (one byte per channel). Mirrors the engine's

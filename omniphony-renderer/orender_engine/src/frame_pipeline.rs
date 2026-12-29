@@ -70,6 +70,8 @@ pub struct FramePipeline {
     /// The frame's PCM as `f32`, the synthesized objects' channels appended:
     /// kept across frames so a steady stream allocates nothing.
     pcm_f32: Vec<f32>,
+    pub(crate) monitor_objects: bool,
+    pub(crate) host_peaks: Vec<f32>,
     /// Duty-cycle EMA of the render cost, for the meter bundle: raw per-frame
     /// timings alias with 40-sample TrueHD access units (the FIR crossover's
     /// burst lands on one frame in ~26), so the emitted figure is smoothed to
@@ -93,6 +95,8 @@ impl FramePipeline {
         Self {
             stream: StreamState::new(coordinate_format),
             pcm_f32: Vec::new(),
+            monitor_objects: false,
+            host_peaks: Vec::new(),
             render_duty: DutyEma::default(),
             unmapped_labels: false,
             meter_snapshot: MeterSnapshot::default(),
@@ -140,6 +144,21 @@ impl FramePipeline {
             osc.send_loudness_state();
         }
 
+        if self.monitor_objects {
+            self.host_peaks.clear();
+            let channels = frame.channel_count as usize;
+            if (1..=256).contains(&channels) {
+                self.host_peaks.resize(channels, 0.0);
+                for sample in frame.pcm.chunks_exact(channels) {
+                    for (peak, &v) in self.host_peaks.iter_mut().zip(sample) {
+                        *peak = peak.max((v as f32).abs());
+                    }
+                }
+                for peak in &mut self.host_peaks {
+                    *peak /= bridge_api::I32_PCM_FULL_SCALE as f32;
+                }
+            }
+        }
         if frame.metadata.is_empty() {
             return Ok(());
         }
@@ -158,7 +177,7 @@ impl FramePipeline {
                     .plan_object_frame(&frame.channel_labels, meta, &conf, renderer);
             }
             self.stream.shown_timing = (meta.sample_pos, meta.ramp_duration);
-            if !(want_osc || overlay_active) {
+            if !(want_osc || overlay_active || self.monitor_objects) {
                 // What was shown is stale from here: a client attaching
                 // before the next payload is sent nothing of it.
                 self.stream.forget_shown();

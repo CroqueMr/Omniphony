@@ -168,6 +168,7 @@ pub struct Engine {
     /// that never recycles allocates exactly as before; it is an optimisation,
     /// not a contract.
     output_pool: Vec<Vec<f32>>,
+    host_input: Option<RDecodedFrame>,
     /// Output a bounded-buffer call had no room for, and which call it is for
     /// (see [`Engine::process_raw_within`], [`Engine::drain_with_capacity`]):
     /// the retry with a larger buffer gets it back, since decoding again
@@ -381,6 +382,7 @@ impl Engine {
             drc_mode: DrcModeSync::new(),
             log_level,
             output_pool: Vec::new(),
+            host_input: None,
             held: None,
             held_packet: Vec::new(),
             decode_thread_mode: DecodeThreadMode::Off,
@@ -1243,6 +1245,70 @@ impl Engine {
     /// `None` when it handed back nothing, or the host gave no timestamp.
     pub fn last_output_input_pts(&self) -> Option<i64> {
         self.last_output_input_pts
+    }
+
+    /// Return one buffer to the same pool used by packet decoding.
+    pub fn recycle_block(&mut self, audio: RenderedAudio) {
+        if self.output_pool.len() < 16 {
+            self.output_pool.push(audio.samples);
+        }
+    }
+
+    /// Capture the same poses as the OSC monitor without opening a socket.
+    pub fn set_object_monitor(&mut self, enabled: bool) {
+        if self.pipeline.monitor_objects != enabled {
+            self.pipeline.monitor_objects = enabled;
+            self.pipeline.host_peaks.clear();
+        }
+    }
+
+    /// Dynamic sources only, preserving the stream's channel association.
+    pub fn visit_objects(&self, visit: impl FnMut(u32, &crate::osc::ObjectMeta, f32)) {
+        if self.pipeline.monitor_objects && self.last_object_count > 0 {
+            self.pipeline
+                .stream
+                .visit_objects(&self.pipeline.host_peaks, visit);
+        }
+    }
+
+    /// Interleaved float PCM from a host decoder. Reuse the source block.
+    pub fn render_host_samples(
+        &mut self,
+        pcm: &[f32],
+        labels: &[RChannelLabel],
+    ) -> Result<Option<RenderedAudio>> {
+        if labels.is_empty()
+            || labels.len() > 24
+            || pcm.is_empty()
+            || !pcm.len().is_multiple_of(labels.len())
+            || pcm.len() / labels.len() > 16384
+        {
+            bail!("invalid host PCM dimensions");
+        }
+        let mut frame = self.host_input.take().unwrap_or_else(|| RDecodedFrame {
+            sampling_frequency: self.sample_rate,
+            sample_count: 0,
+            channel_count: 0,
+            pcm: Default::default(),
+            channel_labels: Default::default(),
+            metadata: Default::default(),
+            drc_gain: 1.0,
+            drc_ramp_duration: 0,
+            dialogue_level: abi_stable::std_types::ROption::RNone,
+            is_new_segment: false,
+        });
+        frame.channel_count = labels.len() as u32;
+        frame.sample_count = (pcm.len() / labels.len()) as u32;
+        frame.pcm.clear();
+        frame.pcm.extend(
+            pcm.iter()
+                .map(|x| (*x * bridge_api::I32_PCM_FULL_SCALE as f32).round() as i32),
+        );
+        frame.channel_labels.clear();
+        frame.channel_labels.extend(labels.iter().copied());
+        let rendered = self.render_host_pcm(&frame);
+        self.host_input = Some(frame);
+        rendered
     }
 
     /// Render a frame of linear PCM the host captured itself: no bridge

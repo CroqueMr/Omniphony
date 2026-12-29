@@ -29,6 +29,7 @@ fn main() {
     let out = PathBuf::from(&crate_dir).join("include/orender.h");
 
     println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=src/host.rs");
     println!("cargo:rerun-if-changed=cbindgen.toml");
     println!("cargo:rerun-if-env-changed=CI");
 

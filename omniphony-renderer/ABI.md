@@ -123,3 +123,29 @@ from the drain.
 3. If breaking: expect the soname to change; update packaging (`PKGBUILD`
    symlinks) and warn mpv-omniphony (bundled lib name changes).
 4. `cargo test -p orender_ffi` + run `examples/smoke.c` (CI does both).
+
+## Local host input and monitoring (ABI 0.13)
+
+Probe for each symbol before use. The session, buffers and monitor subscription
+belong to one render thread. A host that requests neither feature retains
+the existing packet path and need not start a control server.
+
+* orender_render_rate returns the stream rate used by the renderer.
+* orender_render_pcm accepts interleaved floats and an explicit fixed layout.
+  It delegates to the same PCM rendering path as the standalone renderer.
+  A reset separates host PCM and compressed input. Unknown or duplicate
+  channels, non-finite samples and undersized output are rejected.
+* To compensate fixed DSP delay in a finite file, discard that many samples
+  at the beginning, complete the usual packet and decoder drains, then call
+  orender_render_pcm with both inputs null and zero channels for precisely
+  that many frames. Drop output beyond the requested duration on short files.
+  Never render this tail on a seek or also adjust the presentation time.
+* orender_read_objects subscribes to the same object declarations and
+  channel bindings as the OSC view. Poll on the session owner and publish
+  a bounded copy to other threads. A negative peak means no measured input.
+  It does not imply silence. Static channel beds are never scene objects.
+  Unsubscribe by passing zero capacity. A reset invalidates previous poses.
+
+The tests host::tests in orender_ffi exercise the input contract. End-to-end
+consumers should include a stream shorter than the binaural latency, a
+fixed bed and a genuine object presentation.
