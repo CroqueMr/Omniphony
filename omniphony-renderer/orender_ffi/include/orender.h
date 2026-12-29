@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 16
+#define ORENDER_ABI_MINOR 17
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -82,6 +82,8 @@ typedef struct OrenderMeasure OrenderMeasure;
 // Opaque handle to a decode→render session. Created by `orender_create`,
 // freed by `orender_destroy`. Internally an engine session.
 typedef struct OrenderRenderer OrenderRenderer;
+
+typedef struct OrenderTracking OrenderTracking;
 
 // Session configuration passed to `orender_create`. All `*const c_char`
 // fields are UTF-8, nul-terminated, and may be NULL (treated as "unset").
@@ -555,6 +557,20 @@ int32_t orender_measure_exchange(struct OrenderMeasure *channel,
 
 // Cancel active signals and release a channel exactly once. Null is accepted.
 void orender_measure_close(struct OrenderMeasure *channel);
+
+// Obtain a weak tracker control before handing the engine to playback.
+// Its query and recenter calls may run on a separate control thread.
+// Release with orender_tracking_close after the last control call.
+struct OrenderTracking *orender_tracking_open(const struct OrenderRenderer *r);
+
+// Tracker state. 0 off, 1 awaiting a pose, 2 fresh, 3 stale. Negative if unavailable.
+int32_t orender_tracking_state(const struct OrenderTracking *handle);
+
+// Set forward for this stream only. 1 on success. Never uses a stale pose.
+int32_t orender_tracking_recenter(const struct OrenderTracking *handle);
+
+// Release a tracker control, once. Null is a no-op.
+void orender_tracking_close(struct OrenderTracking *handle);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -278,6 +278,59 @@ impl Drop for EngineLink {
     }
 }
 
+/// Control-side access for a host without OSC. It never keeps the engine
+/// alive. The same lock gates ingestion and a recenter, so an old packet
+/// cannot be used after the source or the helper session changed.
+pub struct LocalTracking(std::sync::Weak<RendererControl>);
+
+impl LocalTracking {
+    pub fn new(control: &Arc<RendererControl>) -> Self {
+        Self(Arc::downgrade(control))
+    }
+
+    /// 0 if no helper is selected. 1 waits for the first fresh pose.
+    /// 2 has a fresh pose, 3 has only a stale pose. Negative on failure.
+    pub fn state(&self) -> i32 {
+        let Some(ctrl) = self.0.upgrade() else {
+            return -1;
+        };
+        let live = ctrl.live.read();
+        if live.binaural.wanted_helper().is_none() {
+            return 0;
+        }
+        let tracking = &live.binaural.tracking;
+        match tracking.last_packet {
+            None => 1,
+            Some(t) if t.elapsed() < STREAM_GAP && tracking.last_raw.is_some() => 2,
+            Some(_) => 3,
+        }
+    }
+
+    /// Use the same raw pose and coordinate convention as the OSC action.
+    /// The reference is local to this stream, never saved to the layout.
+    pub fn recenter(&self) -> bool {
+        let Some(ctrl) = self.0.upgrade() else {
+            return false;
+        };
+        {
+            let mut live = ctrl.live.write();
+            if live.binaural.wanted_helper().is_none()
+                || live
+                    .binaural
+                    .tracking
+                    .last_packet
+                    .is_none_or(|t| t.elapsed() >= STREAM_GAP)
+                || live.binaural.tracking.recenter().is_err()
+            {
+                return false;
+            }
+            live.binaural.head_pose = HeadPose::identity();
+        }
+        ctrl.bump_live_state();
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +342,35 @@ mod tests {
     /// engine is receiving, and so does a pose after [`STREAM_GAP`] of
     /// silence on that engine; poses closer together do not, from OSC or
     /// from a helper alike (one threshold for both).
+    #[test]
+    fn embedded_host_requires_a_fresh_sample_from_its_engine() {
+        let control = renderer::test_support::fixture_control();
+        let host = LocalTracking::new(&control);
+        assert_eq!(host.state(), 0);
+        {
+            let mut live = control.live.write();
+            live.binaural.output_mode = OutputMode::Binaural;
+            live.binaural.tracking.source = HeadTrackingSource::Sony;
+        }
+        assert_eq!(host.state(), 1);
+        assert!(!host.recenter());
+        let spec = control.live.read().binaural.wanted_helper().unwrap();
+        let pose = HeadPose::identity();
+        assert!(ingest_helper_pose(&control, spec, 1, pose));
+        assert_eq!(host.state(), 2);
+        assert!(host.recenter());
+        control.live.write().binaural.tracking.last_packet = Instant::now().checked_sub(STREAM_GAP);
+        assert_eq!(host.state(), 3);
+        assert!(!host.recenter());
+        end_helper_sessions(&control, 2);
+        assert_eq!(host.state(), 1);
+        assert!(!ingest_helper_pose(&control, spec, 1, pose));
+        assert!(ingest_helper_pose(&control, spec, 2, pose));
+        drop(control);
+        assert_eq!(host.state(), -1);
+        assert!(!host.recenter());
+    }
+
     #[test]
     fn a_stream_restart_is_noticed_per_engine() {
         let engine = || {

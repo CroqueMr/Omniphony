@@ -384,3 +384,55 @@ pub unsafe extern "C" fn orender_measure_close(channel: *mut OrenderMeasure) {
         let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(channel) })));
     }
 }
+
+pub struct OrenderTracking(orender_engine::head_tracker::LocalTracking);
+
+/// Obtain a weak tracker control before handing the engine to playback.
+/// Its query and recenter calls may run on a separate control thread.
+/// Release with orender_tracking_close after the last control call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_tracking_open(r: *const OrenderRenderer) -> *mut OrenderTracking {
+    if r.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the owner holds a live, idle renderer while creating the control.
+        let control = unsafe { &*r.cast::<Engine>() }.renderer_control();
+        Box::into_raw(Box::new(OrenderTracking(
+            orender_engine::head_tracker::LocalTracking::new(&control),
+        )))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Tracker state. 0 off, 1 awaiting a pose, 2 fresh, 3 stale. Negative if unavailable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_tracking_state(handle: *const OrenderTracking) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    // SAFETY: the control is owned by the caller until close.
+    catch_unwind(AssertUnwindSafe(|| unsafe { &*handle }.0.state())).unwrap_or(-1)
+}
+
+/// Set forward for this stream only. 1 on success. Never uses a stale pose.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_tracking_recenter(handle: *const OrenderTracking) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: the control is owned by the caller until close.
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(unsafe { &*handle }.0.recenter())
+    }))
+    .unwrap_or(0)
+}
+
+/// Release a tracker control, once. Null is a no-op.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_tracking_close(handle: *mut OrenderTracking) {
+    if !handle.is_null() {
+        // SAFETY: the caller returns the allocation from orender_tracking_open.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}

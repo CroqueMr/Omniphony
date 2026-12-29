@@ -234,7 +234,7 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 // 14: prepare a complete speaker correction bank before playback.
 // 15: synchronous binaural preparation, effective source and diagnostic log queries.
 // 16: private measurement channel for a host-owned renderer.
-pub const ORENDER_ABI_MINOR: u32 = 16;
+pub const ORENDER_ABI_MINOR: u32 = 17;
 
 mod host;
 pub use host::*;
