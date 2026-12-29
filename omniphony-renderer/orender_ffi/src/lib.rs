@@ -1523,6 +1523,10 @@ pub extern "C" fn orender_build_id() -> *const c_char {
 ///   `render.decode_thread` option (config.yaml, Studio, OSC), which the
 ///   engine then follows at packet boundaries, winding the thread down a
 ///   packet per call when it is turned off mid-stream.
+/// - `align_joc` = `on` | `off` (default off): before input, request that the
+///   Dolby bridge trim JOC reconstruction priming and emit the displaced tail
+///   on an empty raw packet. A negative result means unavailable. A host must
+///   drain at EOF and date audio from cumulative samples, never packet arrival.
 /// - `heard_us` = a decimal integer (ABI 0.12): where the listener is, in the
 ///   microseconds `*out_pts_us` counts — so from 0 after `orender_reset`. A
 ///   host that buffers the rendered audio plays it later than it renders it;
@@ -1562,6 +1566,10 @@ pub unsafe extern "C" fn orender_set_option(
                     }
                 }
             }
+            "align_joc" => match value {
+                "on" | "off" if engine.set_align_joc(value == "on") => 0,
+                _ => -2,
+            },
             "heard_us" => match value.trim().parse::<i64>() {
                 Ok(us) => {
                     engine.set_heard_us(us);

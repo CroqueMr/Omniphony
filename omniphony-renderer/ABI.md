@@ -149,3 +149,10 @@ the existing packet path and need not start a control server.
 The tests host::tests in orender_ffi exercise the input contract. End-to-end
 consumers should include a stream shorter than the binaural latency, a
 fixed bed and a genuine object presentation.
+
+For raw E-AC-3 only, the optional align_joc key requests that a supporting
+bridge remove the QMF reconstruction delay and return the displaced samples
+at end of input. Enable this before the first packet. The default stays off.
+Date the output from sample counts, without adding a separate JOC correction.
+A first sub-frame no longer than the reconstruction delay retains native
+timing. PCM, IEC and speaker/headphone processing delays are independent.

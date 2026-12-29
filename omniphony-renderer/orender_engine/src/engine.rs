@@ -1702,6 +1702,15 @@ impl Engine {
         }
     }
 
+    /// Request compensation only when the raw bridge supports it and
+    /// no packet is in flight. Existing hosts retain decoder-native timing.
+    pub fn set_align_joc(&mut self, on: bool) -> bool {
+        !self.raw_input_open
+            && self
+                .lock_bridge()
+                .configure("align_joc", if on { "on" } else { "off" })
+    }
+
     fn lock_bridge(&self) -> MutexGuard<'_, LoadedBridge> {
         self.bridge.lock().unwrap_or_else(|e| e.into_inner())
     }
