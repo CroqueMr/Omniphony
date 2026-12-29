@@ -563,6 +563,10 @@ void orender_measure_close(struct OrenderMeasure *channel);
 // Release with orender_tracking_close after the last control call.
 struct OrenderTracking *orender_tracking_open(const struct OrenderRenderer *r);
 
+// Select the supplied tracker helper on a binaural stream (1 Nx, 2 Sony).
+// Returns 1 if accepted. This does not imply a pose has arrived.
+int32_t orender_tracking_select(const struct OrenderTracking *handle, uint8_t source);
+
 // Tracker state. 0 off, 1 awaiting a pose, 2 fresh, 3 stale. Negative if unavailable.
 int32_t orender_tracking_state(const struct OrenderTracking *handle);
 

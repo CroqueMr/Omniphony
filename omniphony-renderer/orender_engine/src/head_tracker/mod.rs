@@ -288,6 +288,29 @@ impl LocalTracking {
         Self(Arc::downgrade(control))
     }
 
+    /// Select a sensor only after the host has committed to the audio stream.
+    /// No address or helper path comes from the control surface.
+    pub fn select(&self, source: u8) -> bool {
+        use renderer::binaural::HeadTrackingSource;
+        let source = match source {
+            1 => HeadTrackingSource::Nx,
+            2 => HeadTrackingSource::Sony,
+            _ => return false,
+        };
+        let Some(ctrl) = self.0.upgrade() else {
+            return false;
+        };
+        {
+            let mut live = ctrl.live.write();
+            if live.binaural.output_mode != renderer::live_params::OutputMode::Binaural {
+                return false;
+            }
+            live.binaural.tracking.source = source;
+        }
+        ctrl.bump_live_state();
+        true
+    }
+
     /// 0 if no helper is selected. 1 waits for the first fresh pose.
     /// 2 has a fresh pose, 3 has only a stale pose. Negative on failure.
     pub fn state(&self) -> i32 {
@@ -295,10 +318,22 @@ impl LocalTracking {
             return -1;
         };
         let live = ctrl.live.read();
+        Self::inspect(&ctrl, &live)
+    }
+
+    fn inspect(ctrl: &RendererControl, live: &LiveParams) -> i32 {
+        use renderer::binaural::HelperState;
         if live.binaural.wanted_helper().is_none() {
             return 0;
         }
         let tracking = &live.binaural.tracking;
+        if let Some(report) = ctrl.head_tracker_status().shown_for(tracking, true) {
+            match report.state {
+                HelperState::Missing | HelperState::Error => return -1,
+                HelperState::Stale => return 3,
+                _ => {}
+            }
+        }
         match tracking.last_packet {
             None => 1,
             Some(t) if t.elapsed() < STREAM_GAP && tracking.last_raw.is_some() => 2,
@@ -314,14 +349,7 @@ impl LocalTracking {
         };
         {
             let mut live = ctrl.live.write();
-            if live.binaural.wanted_helper().is_none()
-                || live
-                    .binaural
-                    .tracking
-                    .last_packet
-                    .is_none_or(|t| t.elapsed() >= STREAM_GAP)
-                || live.binaural.tracking.recenter().is_err()
-            {
+            if Self::inspect(&ctrl, &live) != 2 || live.binaural.tracking.recenter().is_err() {
                 return false;
             }
             live.binaural.head_pose = HeadPose::identity();
@@ -350,8 +378,9 @@ mod tests {
         {
             let mut live = control.live.write();
             live.binaural.output_mode = OutputMode::Binaural;
-            live.binaural.tracking.source = HeadTrackingSource::Sony;
         }
+        assert!(!host.select(255));
+        assert!(host.select(2));
         assert_eq!(host.state(), 1);
         assert!(!host.recenter());
         let spec = control.live.read().binaural.wanted_helper().unwrap();

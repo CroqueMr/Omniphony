@@ -405,6 +405,23 @@ pub unsafe extern "C" fn orender_tracking_open(r: *const OrenderRenderer) -> *mu
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Select the supplied tracker helper on a binaural stream (1 Nx, 2 Sony).
+/// Returns 1 if accepted. This does not imply a pose has arrived.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_tracking_select(
+    handle: *const OrenderTracking,
+    source: u8,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: the control is owned by the caller until close.
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(unsafe { &*handle }.0.select(source))
+    }))
+    .unwrap_or(0)
+}
+
 /// Tracker state. 0 off, 1 awaiting a pose, 2 fresh, 3 stale. Negative if unavailable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orender_tracking_state(handle: *const OrenderTracking) -> i32 {
