@@ -173,3 +173,13 @@ host cannot change its presentation latency mid-stream. The default stays
 asynchronous. Read `orender_ear_status` after processing and forward
 diagnostics via `orender_read_log` from the host control thread. The log
 is process-wide and bounded. Each consumer owns its sequence number.
+
+## Local measurement channel (ABI 0.16)
+
+Create a separate speaker renderer without network control. The caller owns
+a single measurement channel on it. Send only discovery, begin, sweep,
+status, stop and end requests as specified in the measurement protocol.
+Drive PCM silence continuously and poll the lease from the control thread.
+Discard pending device output on interruption. Complete a measurement
+only after playout. Close the channel before destroying the renderer.
+Network sessions remain separate and keep the original peer checks.

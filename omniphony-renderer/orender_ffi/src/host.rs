@@ -310,3 +310,77 @@ fn log_cursor_never_writes_past_capacity() {
         -1
     );
 }
+
+/// Opaque host measurement channel. Only one owner per dedicated renderer.
+pub struct OrenderMeasure(orender_engine::osc::LocalMeasurement);
+
+/// Create a local channel on a dedicated, network-disabled speaker renderer.
+/// Close it before destroying that renderer. Never call on the audio thread.
+/// The host must confirm the output, user consent and sweep level separately.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_measure_open(r: *const OrenderRenderer) -> *mut OrenderMeasure {
+    if r.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller holds the session exclusively during setup.
+        let control = unsafe { &*r.cast::<Engine>() }.renderer_control();
+        Box::into_raw(Box::new(OrenderMeasure(
+            orender_engine::osc::LocalMeasurement::new(control),
+        )))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Poll the lease with a null request and zero length. Otherwise exchange one
+/// JSON request, returning the number of response bytes or -1 on failure.
+/// The host must provide a 65536-byte reply buffer before sending a command.
+/// The request, reply and channel must not overlap. Calls are serialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_measure_exchange(
+    channel: *mut OrenderMeasure,
+    request: *const u8,
+    len: usize,
+    reply: *mut u8,
+    capacity: usize,
+) -> i32 {
+    if channel.is_null() || len > 65536 {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: exclusively borrowed for this call.
+        let service = unsafe { &mut *channel };
+        if len == 0 && request.is_null() {
+            service.0.poll();
+            return 0;
+        }
+        if request.is_null() || reply.is_null() || capacity < 65536 {
+            return -1;
+        }
+        // SAFETY: the host offers len bytes in a separate request buffer.
+        let Some(bytes) = service
+            .0
+            .exchange(unsafe { std::slice::from_raw_parts(request, len) })
+        else {
+            return -1;
+        };
+        if bytes.len() > capacity {
+            return -1;
+        }
+        // SAFETY: response length is bounded above by capacity.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), reply, bytes.len());
+        }
+        bytes.len() as i32
+    }))
+    .unwrap_or(-1)
+}
+
+/// Cancel active signals and release a channel exactly once. Null is accepted.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_measure_close(channel: *mut OrenderMeasure) {
+    if !channel.is_null() {
+        // SAFETY: ownership of the handle from measure_open is returned here.
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(unsafe { Box::from_raw(channel) })));
+    }
+}

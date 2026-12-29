@@ -42,7 +42,7 @@ pub(super) fn send_noise_to(
 
 struct Session {
     id: String,
-    owner: Peer,
+    owner: Option<Peer>,
     /// The version of the request that began it: from [`FILTERS_VERSION`],
     /// a sweep waits for the filters to settle.
     version: u32,
@@ -310,7 +310,7 @@ impl Service {
         {
             signal.poll(now);
         }
-        let reason = if session.owner.is_closed() {
+        let reason = if session.owner.as_ref().is_some_and(Peer::is_closed) {
             Some("measurement owner disconnected")
         } else if !self.control.measurement.active(now) {
             Some("measurement session lease expired")
@@ -376,7 +376,7 @@ impl Service {
                 "measurement requires the local TCP control connection",
             )
         } else {
-            self.command(request, owner, now)
+            self.command(request, Some(owner), now)
         };
         Response::for_version(version, request_id, reply)
     }
@@ -722,7 +722,7 @@ impl Service {
         }
     }
 
-    fn command(&mut self, request: Request, owner: &Peer, now: Instant) -> Reply {
+    fn command(&mut self, request: Request, owner: Option<&Peer>, now: Instant) -> Reply {
         let needs_filters_version = match &request.command {
             Command::UploadFilter { .. } | Command::SetOutputFilters { .. } => true,
             Command::Begin {
@@ -793,7 +793,7 @@ impl Service {
             snapshot.output_filters_bypassed = *bypass_output_filters;
             self.session = Some(Session {
                 id: format!("{}:session:{}", self.instance_id, self.sequence),
-                owner: owner.clone(),
+                owner: owner.cloned(),
                 version: request.version,
                 snapshot,
                 configuration: self.configuration.expect("snapshot captured configuration"),
@@ -824,7 +824,7 @@ impl Service {
             | Command::End { session_id } => session_id,
             _ => unreachable!(),
         };
-        if session.owner != *owner || session.id != *session_id {
+        if session.owner.as_ref() != owner || session.id != *session_id {
             return error("not_owner", "this connection does not own that session");
         }
         if request.request_id <= session.last_request {
@@ -1199,6 +1199,50 @@ impl Service {
             lease_ms: LEASE_MS,
             signal,
         }
+    }
+}
+
+/// A private measurement session for a host-owned renderer. No network
+/// transport, remote peers, persistent mutations, noise or filter writes.
+/// Use a dedicated renderer configured for the physical measurement layout.
+pub struct LocalMeasurement(Service);
+
+impl LocalMeasurement {
+    pub fn new(control: Arc<RendererControl>) -> Self {
+        Self(Service::new(control, 1, None))
+    }
+
+    /// The caller owns the session and drives the regular measurement lease.
+    pub fn poll(&mut self) {
+        self.0.poll(Instant::now());
+    }
+
+    /// Exchange the same JSON request and response as the OSC protocol.
+    /// The public network entry still requires a connected local stream
+    /// and has no path to this service instance.
+    pub fn exchange(&mut self, bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes.len() > MAX_PACKET_BYTES {
+            return None;
+        }
+        let request: Request = serde_json::from_slice(bytes).ok()?;
+        let (version, id) = (request.version, request.request_id);
+        let now = Instant::now();
+        self.0.poll(now);
+        let reply = if !supported(version) || id == 0 {
+            error("invalid_request", "check protocol version and request id")
+        } else {
+            match &request.command {
+                Command::Discover {}
+                | Command::Begin { .. }
+                | Command::Start { .. }
+                | Command::Status { .. }
+                | Command::Stop { .. }
+                | Command::End { .. } => self.0.command(request, None, now),
+                _ => error("unsupported_command", "this host accepts only measurement commands"),
+            }
+        };
+        let response = Response::for_version(reply_version(version), id, reply);
+        serde_json::to_vec(&response).ok().filter(|v| v.len() <= MAX_PACKET_BYTES)
     }
 }
 

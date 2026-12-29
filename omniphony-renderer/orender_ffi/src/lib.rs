@@ -233,7 +233,8 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 // 13: host PCM, render rate and local object monitoring.
 // 14: prepare a complete speaker correction bank before playback.
 // 15: synchronous binaural preparation, effective source and diagnostic log queries.
-pub const ORENDER_ABI_MINOR: u32 = 15;
+// 16: private measurement channel for a host-owned renderer.
+pub const ORENDER_ABI_MINOR: u32 = 16;
 
 mod host;
 pub use host::*;

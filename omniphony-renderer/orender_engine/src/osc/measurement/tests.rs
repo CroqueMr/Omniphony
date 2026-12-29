@@ -1967,3 +1967,38 @@ mod stand_in_layout {
         assert_eq!(control.layout_substitute(), None);
     }
 }
+
+#[test]
+fn local_measurement_accepts_measurements_only() {
+    let mut local = LocalMeasurement::new(fixture_control());
+    assert!(local.exchange(&[0; MAX_PACKET_BYTES + 1]).is_none());
+    assert!(local.exchange(b"{}").is_none());
+    let ask = |id, command| {
+        serde_json::to_vec(&Request {
+            version: 8,
+            request_id: id,
+            command,
+        })
+        .unwrap()
+    };
+    let mut call = |id, command| {
+        let response = local.exchange(&ask(id, command)).unwrap();
+        serde_json::from_slice::<Response>(&response).unwrap().reply
+    };
+    let Reply::Snapshot { snapshot, .. } = call(1, Command::Discover {}) else {
+        panic!("missing local snapshot");
+    };
+    assert!(matches!(call(2, Command::SetOutputs {
+        expected_revision: snapshot.revision.clone(),
+        settings: vec![],
+    }), Reply::Error { ref code, .. } if code == "unsupported_command"));
+    assert!(matches!(call(0, Command::Discover {}), Reply::Error { .. }));
+    let Reply::Snapshot {
+        snapshot: after, ..
+    } = call(3, Command::Discover {})
+    else {
+        panic!("missing local snapshot after refusal");
+    };
+    assert_eq!(snapshot.revision, after.revision);
+    local.poll();
+}

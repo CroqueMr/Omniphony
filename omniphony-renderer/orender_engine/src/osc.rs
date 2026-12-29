@@ -23,6 +23,7 @@ mod hrtf_upload;
 mod inbound;
 mod keeper;
 mod measurement;
+pub use measurement::LocalMeasurement;
 mod metadata_emit;
 mod peer;
 mod playout;

@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 15
+#define ORENDER_ABI_MINOR 16
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -75,6 +75,9 @@ enum OrenderChannelLabel
 #ifndef __cplusplus
 typedef uint8_t OrenderChannelLabel;
 #endif // __cplusplus
+
+// Opaque host measurement channel. Only one owner per dedicated renderer.
+typedef struct OrenderMeasure OrenderMeasure;
 
 // Opaque handle to a decode→render session. Created by `orender_create`,
 // freed by `orender_destroy`. Internally an engine session.
@@ -534,6 +537,24 @@ int32_t orender_ear_status(const struct OrenderRenderer *r);
 // errors, 2 for warnings, 3 for info, 4 otherwise. Call off the audio thread.
 // The cursor and buffer must be writable, disjoint, and live for this call.
 int32_t orender_read_log(uint64_t *cursor, char *buf, uintptr_t capacity);
+
+// Create a local channel on a dedicated, network-disabled speaker renderer.
+// Close it before destroying that renderer. Never call on the audio thread.
+// The host must confirm the output, user consent and sweep level separately.
+struct OrenderMeasure *orender_measure_open(const struct OrenderRenderer *r);
+
+// Poll the lease with a null request and zero length. Otherwise exchange one
+// JSON request, returning the number of response bytes or -1 on failure.
+// The host must provide a 65536-byte reply buffer before sending a command.
+// The request, reply and channel must not overlap. Calls are serialized.
+int32_t orender_measure_exchange(struct OrenderMeasure *channel,
+                                 const uint8_t *request,
+                                 uintptr_t len,
+                                 uint8_t *reply,
+                                 uintptr_t capacity);
+
+// Cancel active signals and release a channel exactly once. Null is accepted.
+void orender_measure_close(struct OrenderMeasure *channel);
 
 #ifdef __cplusplus
 }  // extern "C"
