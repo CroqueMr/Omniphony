@@ -234,7 +234,9 @@ pub const ORENDER_ABI_MAJOR: u32 = 0;
 // 14: prepare a complete speaker correction bank before playback.
 // 15: synchronous binaural preparation, effective source and diagnostic log queries.
 // 16: private measurement channel for a host-owned renderer.
-pub const ORENDER_ABI_MINOR: u32 = 17;
+// 17: host tracking.
+// 18: non-consuming gain metering and master gain control.
+pub const ORENDER_ABI_MINOR: u32 = 18;
 
 mod host;
 pub use host::*;
@@ -569,6 +571,92 @@ pub unsafe extern "C" fn orender_dialnorm_db(r: *const OrenderRenderer) -> c_int
         }
     }))
     .unwrap_or(c_int::MIN)
+}
+
+/// Renderer gain before any downstream host mix. Clip counts are per renderer,
+/// in clipped render blocks, not individual samples. A negative channel means none.
+#[repr(C)]
+pub struct OrenderGain {
+    pub master_db: f32,
+    pub ceiling_db: f32,
+    pub auto_gain: c_int,
+    pub dialnorm_correction_db: c_int,
+    pub clips: u32,
+    pub last_channel: c_int,
+    /// Current render orientation, quaternion in w,x,y,z order.
+    pub head: [f32; 4],
+}
+
+/// Snapshot without consuming the clip latch. Returns 1 on success, 0 if
+/// busy or unavailable. The caller owns a writable output and a live renderer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_read_gain(
+    r: *const OrenderRenderer,
+    out: *mut OrenderGain,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        if r.is_null() || out.is_null() {
+            return 0;
+        }
+        // SAFETY: checked above, same handle and exclusivity as orender_process.
+        let control = unsafe { &*(r as *const Engine) }.renderer_control();
+        let live = control.live.read();
+        let gain = OrenderGain {
+            master_db: 20.0 * live.master_gain.max(1e-8).log10(),
+            ceiling_db: live.options.auto_gain_ceiling_db,
+            auto_gain: i32::from(live.options.auto_gain),
+            dialnorm_correction_db: if live.options.use_loudness {
+                live.dialogue_level
+                    .map_or(0, |level| -31 - i32::from(level))
+            } else {
+                0
+            },
+            clips: control.clip_count.load(Ordering::Acquire),
+            last_channel: control.last_clip.load(Ordering::Relaxed),
+            head: live.binaural.head_pose.to_quat_array(),
+        };
+        // SAFETY: caller provides writable storage for one OrenderGain.
+        unsafe { out.write(gain) };
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Update an embedded renderer at a packet boundary. Do not reset a held
+/// reduction when editing only its threshold. Returns 1 on success, 0 if
+/// busy (retry on a later packet), -1 for invalid arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orender_set_gain(
+    r: *mut OrenderRenderer,
+    master_db: f32,
+    set_master: c_int,
+    auto_gain: c_int,
+    ceiling_db: f32,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        if r.is_null()
+            || !(-24.0..=12.0).contains(&master_db)
+            || !(-12.0..=0.0).contains(&ceiling_db)
+            || !matches!(auto_gain, 0 | 1)
+            || !matches!(set_master, 0 | 1)
+        {
+            return -1;
+        }
+        // SAFETY: non-null, caller owns the renderer as for orender_process.
+        let control = unsafe { &*(r as *const Engine) }.renderer_control();
+        let Some(mut live) = control.live.try_write() else {
+            return 0;
+        };
+        if set_master != 0 {
+            live.master_gain = 10.0_f32.powf(master_db / 20.0);
+        }
+        live.options.auto_gain = auto_gain != 0;
+        live.options.auto_gain_ceiling_db = ceiling_db;
+        drop(live);
+        control.bump_live_state();
+        1
+    }))
+    .unwrap_or(-1)
 }
 
 /// Write the bed channel labels of the last object-based frame (one
