@@ -705,7 +705,8 @@ and no shadow (`two_loudspeakers_pan_on_the_listener_layer_directions`,
 A layout may triangulate yet leave some directions without a usable face.
 For example, on a three-speaker front arc at -30, 0 and +30 degrees all
 faces use a virtual pole. Outside the arc the normal fold has no real face.
-For a completely uncovered point or spread cloud, VirtualPoles and Blend
+On a flat ring, split a gap of at least a half-turn before triangulation.
+For any remaining uncovered point or spread cloud, VirtualPoles and Blend
 weight the real directions by inverse fourth power of chord distance and
 normalize to unit energy. Ties share the signal. A partially covered cloud
 keeps its existing balance. Fade keeps its original attenuation.
@@ -770,9 +771,10 @@ The default virtual-poles mode now splits that empty arc at its midpoint
 before triangulation. The existing listener fold routes the midpoint to
 both endpoints at equal power. This leaves the physical directions, the
 number of outputs and the LFE routing intact. It adds no lookup to the
-Cartesian playback path. The correction is specific to flat rings with
-an antipodal gap. A 7.1 ring with rear speakers or a 5.1 ring with ±110°
-surrounds already covers the rear.
+Cartesian playback path. Both full-level modes also split wider gaps on
+flat rings, so objects above the listener cross the front boundaries
+without a step in gain. A 7.1 ring with rear speakers or a 5.1 ring with
+±110° surrounds already covers the rear.
 
 `antipodal_surrounds_cover_the_rear_without_moving_the_sides` checks
 unit power, direction and continuity on the original and rotated rings.

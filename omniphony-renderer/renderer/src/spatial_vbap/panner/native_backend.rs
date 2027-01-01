@@ -207,7 +207,16 @@ mod tests {
             }
             let left = layout.vbap_gains(-110.0, 0.0, 0.0).unwrap();
             let right = layout.vbap_gains(110.0, 0.0, 0.0).unwrap();
-            assert!(left[0] > left[1] && left[1] > left[2]);
+            assert!(left[0] > left[1] && left[0] > left[2]);
+            for az in [-30.0, 30.0, 180.0] {
+                for el in [-45.0, 0.0, 45.0] {
+                    let before = layout.vbap_gains(az - 0.05, el, 0.0).unwrap();
+                    let after = layout.vbap_gains(az + 0.05, el, 0.0).unwrap();
+                    for (a, b) in before.iter().zip(after) {
+                        assert!((a - b).abs() < 0.01, "{mode:?} {az} {el}: {a} -> {b}");
+                    }
+                }
+            }
             for i in 0..3 {
                 assert!((left[i] - right[2 - i]).abs() < 1e-5);
             }
@@ -218,6 +227,18 @@ mod tests {
         }
         let fade = NativeVbapLayout::from_speaker_dirs(&front, OutOfHullMode::Fade).unwrap();
         assert_eq!(fade.vbap_gains(180.0, 0.0, 0.0).unwrap(), [0.0; 3]);
+    }
+
+    #[test]
+    fn a_tilted_front_arc_keeps_unit_power_behind_the_listener() {
+        let front = [[-30.0, 12.0], [0.0, 5.0], [30.0, 12.0]];
+        let layout = NativeVbapLayout::from_speaker_dirs(&front, Default::default()).unwrap();
+        let mut scratch = layout.new_scratch();
+        let mut gains = [0.0; 3];
+        for [az, el] in sweep() {
+            layout.vbap_gains_into(az, el, 0.0, &mut scratch, &mut gains);
+            assert!((rms(&gains) - 1.0).abs() < 1e-5, "{az} {el}: {gains:?}");
+        }
     }
 
     #[test]
