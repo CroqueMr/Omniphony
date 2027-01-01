@@ -702,6 +702,18 @@ listener layer as the mode moves it — flattened, or lifted to the horizon —
 and no shadow (`two_loudspeakers_pan_on_the_listener_layer_directions`,
 `the_triangulation_fallback_pans_on_the_listener_layer_directions`).
 
+A layout may triangulate yet leave some directions without a usable face.
+For example, on a three-speaker front arc at -30, 0 and +30 degrees all
+faces use a virtual pole. Outside the arc the normal fold has no real face.
+On a flat ring, split a gap of at least a half-turn before triangulation.
+For any remaining uncovered point or spread cloud, VirtualPoles and Blend
+weight the real directions by inverse fourth power of chord distance and
+normalize to unit energy. Ties share the signal. A partially covered cloud
+keeps its existing balance. Fade keeps its original attenuation.
+`front_only_layout_keeps_uncovered_directions_audible` sweeps the horizon
+and checks side and rear symmetry. The table and realtime paths share this
+rule. Regenerate saved gain tables made before gain model revision 2.
+
 On the home 5.1.4: L alone at (−30°, 0°) and at (−30°, 10°); L 0.740, C
 0.673 at (−15°, 0°); L 0.860, Ls 0.511 at (−60°, 0°), nothing on C; at
 (−30°, 30°) L 0.878 and TFL 0.463 (0.088 on R and TFR, from the virtual
@@ -759,9 +771,10 @@ The default virtual-poles mode now splits that empty arc at its midpoint
 before triangulation. The existing listener fold routes the midpoint to
 both endpoints at equal power. This leaves the physical directions, the
 number of outputs and the LFE routing intact. It adds no lookup to the
-Cartesian playback path. The correction is specific to flat rings with
-an antipodal gap. A 7.1 ring with rear speakers or a 5.1 ring with ±110°
-surrounds already covers the rear.
+Cartesian playback path. Both full-level modes also split wider gaps on
+flat rings, so objects above the listener cross the front boundaries
+without a step in gain. A 7.1 ring with rear speakers or a 5.1 ring with
+±110° surrounds already covers the rear.
 
 `antipodal_surrounds_cover_the_rear_without_moving_the_sides` checks
 unit power, direction and continuity on the original and rotated rings.

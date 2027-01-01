@@ -285,7 +285,7 @@ fn a_header_too_long_is_refused_unread() {
 
 #[test]
 fn a_file_of_other_gain_models_is_stale() {
-    let stale = r#"{"generator":"0.8.0","gain_model_revision":0,"tables":[]}"#;
+    let stale = r#"{"generator":"0.8.0","gain_model_revision":1,"tables":[]}"#;
     let message = refusal(file(stale, &[]));
     assert!(message.contains("made by Omniphony 0.8.0"), "{message}");
 

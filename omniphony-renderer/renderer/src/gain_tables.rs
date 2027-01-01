@@ -66,7 +66,7 @@ const MAX_TABLES: usize = 256;
 /// change that alters a gain for unchanged settings (`pinned_gains` fails
 /// then): a file written before the change is refused as stale instead of
 /// playing the old gains.
-pub const GAIN_MODEL_REVISION: u32 = 1;
+pub const GAIN_MODEL_REVISION: u32 = 2;
 
 /// How far apart two coordinates, within -1 to 1, that a layout's angles were
 /// converted into may be and still be the same: the conversion goes through

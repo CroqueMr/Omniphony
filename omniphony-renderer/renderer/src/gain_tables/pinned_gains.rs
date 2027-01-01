@@ -103,6 +103,10 @@ fn a_change_of_the_gains_comes_with_a_revision() {
     for layout in [pair_layout(), at_the_listener()] {
         all.extend(gains("vbap", layout, |_| {}));
     }
+    // A front arc triangulates but leaves rear directions outside every face.
+    let mut front = SpeakerLayout::preset_5_1().unwrap();
+    front.speakers.truncate(3);
+    all.extend(gains("vbap", front, |_| {}));
     println!(
         "The gains of a built-in backend changed. Raise GAIN_MODEL_REVISION, so that gain table \
          files made before are refused, then make the golden of the new revision and delete the \
