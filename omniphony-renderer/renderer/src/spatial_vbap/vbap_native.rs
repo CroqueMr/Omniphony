@@ -1321,6 +1321,7 @@ impl Vbap3dScratch {
 /// `out`, on the caller's `scratch`: nothing is allocated.
 ///
 /// `src_dir`: `[azimuth_deg, elevation_deg]`.
+/// `real_dirs`: real loudspeaker unit directions before virtual additions.
 /// `ls_groups`: triangle indices into speakers.
 /// `spread_deg`: spread in degrees; 0 = pure VBAP, >0 = MDAP.
 /// `layout_inv_mtx`: per-triangle 3×3 inverse speaker matrices.
@@ -1341,6 +1342,7 @@ impl Vbap3dScratch {
 #[allow(clippy::too_many_arguments)] // C-port style signature, matches the rest of the module
 pub fn vbap3d_into(
     src_dir: [f32; 2],
+    real_dirs: &[[f32; 3]],
     ls_groups: &[[usize; 3]],
     spread_deg: f32,
     layout_inv_mtx: &[[f32; 9]],
@@ -1470,14 +1472,7 @@ pub fn vbap3d_into(
         downmix_dummy_rings(gains, dummy_rings);
 
         // Energy-normalise and clamp to ≥ 0
-        let gains_rms = gains.iter().map(|&g| g * g).sum::<f32>().sqrt();
-        if gains_rms > 1e-30 {
-            for (o, &g) in out.iter_mut().zip(gains.iter()) {
-                *o = (g / gains_rms).max(0.0);
-            }
-        } else {
-            out.fill(0.0);
-        }
+        normalize_pan(gains, out, src_dir, real_dirs, legacy_fade);
     } else {
         // Pure VBAP
         let az_rad = az_deg * std::f32::consts::PI / 180.0;
@@ -1562,15 +1557,39 @@ pub fn vbap3d_into(
             }
         } else {
             // Energy-normalise
-            let gains_rms = gains.iter().map(|&g| g * g).sum::<f32>().sqrt();
-            if gains_rms > 1e-30 {
-                for (o, &g) in out.iter_mut().zip(gains.iter()) {
-                    *o = (g / gains_rms).max(0.0);
-                }
-            } else {
-                out.fill(0.0);
-            }
+            normalize_pan(gains, out, src_dir, real_dirs, legacy_fade);
         }
+    }
+}
+
+fn normalize_pan(
+    gains: &mut [f32],
+    out: &mut [f32],
+    [az, el]: [f32; 2],
+    real_dirs: &[[f32; 3]],
+    legacy_fade: bool,
+) {
+    let mut rms = gains.iter().map(|&g| g * g).sum::<f32>().sqrt();
+    if rms <= 1e-30 && !legacy_fade {
+        // A front arc can triangulate using poles only. Outside that arc
+        // there is no real face to fold onto. Recover only a fully uncovered
+        // source, never change the balance of a partially covered cloud.
+        let u = unit_direction_deg(az, el);
+        gains.fill(0.0);
+        for (gain, &dir) in gains.iter_mut().zip(real_dirs) {
+            // Half the squared chord distance. Inverse fourth-power weights
+            // favour the nearest speakers and cross ties without a hard pan.
+            let d2 = (1.0 - dot3(u, dir)).max(1e-6);
+            *gain = 1.0 / (d2 * d2);
+        }
+        rms = gains.iter().map(|&g| g * g).sum::<f32>().sqrt();
+    }
+    if rms > 1e-30 {
+        for (o, &g) in out.iter_mut().zip(gains.iter()) {
+            *o = (g / rms).max(0.0);
+        }
+    } else {
+        out.fill(0.0);
     }
 }
 
@@ -1578,15 +1597,14 @@ pub fn vbap3d_into(
 /// [`vbap3d_into`] for each, on one working memory.
 ///
 /// `src_dirs`: `[azimuth_deg, elevation_deg]` per source direction.
-/// `n_speakers`: total number of speakers (gains vector length), the length
-/// of `is_dummy`.
+/// `real_dirs`: real unit directions, excluding all virtual loudspeakers.
 /// The other arguments are [`vbap3d_into`]'s.
 ///
 /// Returns a flat `[n_sources × n_speakers]` gain matrix.
 #[allow(clippy::too_many_arguments)] // C-port style signature, matches the rest of the module
 pub fn vbap3d(
     src_dirs: &[[f32; 2]],
-    n_speakers: usize,
+    real_dirs: &[[f32; 3]],
     ls_groups: &[[usize; 3]],
     spread_deg: f32,
     layout_inv_mtx: &[[f32; 9]],
@@ -1594,7 +1612,7 @@ pub fn vbap3d(
     mode: OutOfHullMode,
     dummy_rings: &[DummyRing],
 ) -> Vec<f32> {
-    debug_assert_eq!(is_dummy.len(), n_speakers);
+    let n_speakers = is_dummy.len();
     let mut gain_mtx = vec![0.0f32; src_dirs.len() * n_speakers];
     if n_speakers == 0 {
         return gain_mtx;
@@ -1605,6 +1623,7 @@ pub fn vbap3d(
     for (&src_dir, out) in src_dirs.iter().zip(gain_mtx.chunks_exact_mut(n_speakers)) {
         vbap3d_into(
             src_dir,
+            real_dirs,
             ls_groups,
             spread_deg,
             layout_inv_mtx,
@@ -1676,7 +1695,7 @@ pub fn generate_vbap_gain_table_3d(
     // Compute gains for all grid directions (using effective speaker count)
     let mut gtable = vbap3d(
         &src_dirs,
-        n_eff,
+        &tri.u_spkr[..n_real],
         &tri.ls_groups,
         spread,
         &layout_inv_mtx,

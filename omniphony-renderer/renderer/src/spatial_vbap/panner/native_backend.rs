@@ -130,6 +130,7 @@ impl NativeVbapLayout {
         let real = out.len().min(self.n_speakers);
         vbap3d_into(
             [azimuth_deg, elevation_deg],
+            &self.u_spkr[..self.n_speakers],
             &self.ls_groups,
             spread_deg,
             &self.layout_inv_mtx,
@@ -182,6 +183,41 @@ mod tests {
 
     fn rms(g: &[f32]) -> f32 {
         (0..g.len()).map(|i| g[i] * g[i]).sum::<f32>().sqrt()
+    }
+
+    #[test]
+    fn front_only_layout_keeps_uncovered_directions_audible() {
+        let front = [[-30.0, 0.0], [0.0, 0.0], [30.0, 0.0]];
+        for mode in [
+            OutOfHullMode::VirtualPoles,
+            OutOfHullMode::Blend { power: 4.0 },
+        ] {
+            let layout = NativeVbapLayout::from_speaker_dirs(&front, mode).unwrap();
+            let mut scratch = layout.new_scratch();
+            let mut gains = [0.0; 3];
+            for spread in [0.0, 0.2] {
+                for az in -180..180 {
+                    layout.vbap_gains_into(az as f32, 0.0, spread, &mut scratch, &mut gains);
+                    assert!(gains.iter().all(|&g| g >= 0.0));
+                    assert!(
+                        (rms(&gains) - 1.0).abs() < 1e-5,
+                        "{mode:?} {az} {spread}: {gains:?}"
+                    );
+                }
+            }
+            let left = layout.vbap_gains(-110.0, 0.0, 0.0).unwrap();
+            let right = layout.vbap_gains(110.0, 0.0, 0.0).unwrap();
+            assert!(left[0] > left[1] && left[1] > left[2]);
+            for i in 0..3 {
+                assert!((left[i] - right[2 - i]).abs() < 1e-5);
+            }
+            let rear = layout.vbap_gains(180.0, 0.0, 0.0).unwrap();
+            assert!((rear[0] - rear[2]).abs() < 1e-5);
+            let centre = layout.vbap_gains(0.0, 0.0, 0.0).unwrap();
+            assert_eq!(centre, [0.0, 1.0, 0.0]);
+        }
+        let fade = NativeVbapLayout::from_speaker_dirs(&front, OutOfHullMode::Fade).unwrap();
+        assert_eq!(fade.vbap_gains(180.0, 0.0, 0.0).unwrap(), [0.0; 3]);
     }
 
     #[test]
@@ -860,7 +896,12 @@ mod tests {
     /// poles and virtual centres.
     #[test]
     fn a_kept_scratch_changes_no_gain() {
-        let layouts: [&[[f32; 2]]; 3] = [&horizontal_7_layout(), &layout_714(), &cube_4_4_layout()];
+        let layouts: [&[[f32; 2]]; 4] = [
+            &horizontal_7_layout(),
+            &layout_714(),
+            &cube_4_4_layout(),
+            &[[-30.0, 0.0], [0.0, 0.0], [30.0, 0.0]],
+        ];
         let sweep = sweep();
         for dirs in layouts {
             for mode in modes() {
@@ -868,7 +909,7 @@ mod tests {
                 for spread in [0.0, 0.05, 0.4, 1.0] {
                     let batch = vbap3d(
                         &sweep,
-                        layout.n_eff,
+                        &layout.u_spkr[..layout.n_speakers],
                         &layout.ls_groups,
                         normalized_spread_to_degrees(spread),
                         &layout.layout_inv_mtx,

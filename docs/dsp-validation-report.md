@@ -702,6 +702,17 @@ listener layer as the mode moves it — flattened, or lifted to the horizon —
 and no shadow (`two_loudspeakers_pan_on_the_listener_layer_directions`,
 `the_triangulation_fallback_pans_on_the_listener_layer_directions`).
 
+A layout may triangulate yet leave some directions without a usable face.
+For example, on a three-speaker front arc at -30, 0 and +30 degrees all
+faces use a virtual pole. Outside the arc the normal fold has no real face.
+For a completely uncovered point or spread cloud, VirtualPoles and Blend
+weight the real directions by inverse fourth power of chord distance and
+normalize to unit energy. Ties share the signal. A partially covered cloud
+keeps its existing balance. Fade keeps its original attenuation.
+`front_only_layout_keeps_uncovered_directions_audible` sweeps the horizon
+and checks side and rear symmetry. The table and realtime paths share this
+rule. Regenerate saved gain tables made before gain model revision 2.
+
 On the home 5.1.4: L alone at (−30°, 0°) and at (−30°, 10°); L 0.740, C
 0.673 at (−15°, 0°); L 0.860, Ls 0.511 at (−60°, 0°), nothing on C; at
 (−30°, 30°) L 0.878 and TFL 0.463 (0.088 on R and TFR, from the virtual
