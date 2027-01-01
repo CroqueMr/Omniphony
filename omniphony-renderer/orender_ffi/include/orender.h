@@ -24,7 +24,7 @@
 // C-ABI minor version: backwards-compatible additions only. Consumers should
 // gate optional features on symbol presence (dlsym), not on this value; it
 // exists for logging and diagnostics.
-#define ORENDER_ABI_MINOR 17
+#define ORENDER_ABI_MINOR 18
 
 // Speaker-position labels written by `orender_channel_layout` and
 // `orender_bed_layout` (one byte per channel). Mirrors the engine's
@@ -142,6 +142,19 @@ typedef struct OrenderConfig {
     const char *osc_host;
 } OrenderConfig;
 
+// Renderer gain before any downstream host mix. Clip counts are per renderer,
+// in clipped render blocks, not individual samples. A negative channel means none.
+typedef struct OrenderGain {
+    float master_db;
+    float ceiling_db;
+    int auto_gain;
+    int dialnorm_correction_db;
+    uint32_t clips;
+    int last_channel;
+    // Current render orientation, quaternion in w,x,y,z order.
+    float head[4];
+} OrenderGain;
+
 // Latest dynamic object in native coordinates. Peak is the input's absolute
 // linear peak over the block, before the metadata gain in dB. A negative peak
 // indicates that no channel was mapped. Polar coordinates match the OSC API.
@@ -191,6 +204,19 @@ int orender_object_count(const struct OrenderRenderer *r);
 // declared it, or `INT32_MIN` when unknown / not yet seen (also on a NULL
 // handle / error). For the host's track info display.
 int orender_dialnorm_db(const struct OrenderRenderer *r);
+
+// Snapshot without consuming the clip latch. Returns 1 on success, 0 if
+// busy or unavailable. The caller owns a writable output and a live renderer.
+int orender_read_gain(const struct OrenderRenderer *r, struct OrenderGain *out);
+
+// Update an embedded renderer at a packet boundary. Do not reset a held
+// reduction when editing only its threshold. Returns 1 on success, 0 if
+// busy (retry on a later packet), -1 for invalid arguments.
+int orender_set_gain(struct OrenderRenderer *r,
+                     float master_db,
+                     int set_master,
+                     int auto_gain,
+                     float ceiling_db);
 
 // Write the bed channel labels of the last object-based frame (one
 // `OrenderChannelLabel` byte per bed channel) so the host can show the bed

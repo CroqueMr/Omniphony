@@ -2257,6 +2257,9 @@ pub struct RendererControl {
     /// so clients can flash clip indicators. Coalesced: many clipping frames between
     /// polls collapse to one event carrying the most recent offending speaker.
     pub clip_pending: AtomicI32,
+    /// Non-consuming host meter. The OSC indicator has its own read-and-clear semantics.
+    pub clip_count: AtomicU32,
+    pub last_clip: AtomicI32,
 
     /// Path of the active config file, used by the save-config handler.
     /// Set after construction via `set_config_path()`.
@@ -2520,6 +2523,8 @@ impl RendererControl {
             geometry_generation: std::sync::atomic::AtomicU64::new(0),
             options_epoch: std::sync::atomic::AtomicU64::new(0),
             clip_pending: AtomicI32::new(-1),
+            clip_count: AtomicU32::new(0),
+            last_clip: AtomicI32::new(-1),
             config_path: Arc::new(Mutex::new(None)),
             config_status: Mutex::new(None),
             bridge_error: Mutex::new(None),
@@ -3517,6 +3522,8 @@ impl RendererControl {
     /// Flag that output clipping was detected this frame on `speaker_idx`
     /// (lock-free, audio-thread safe).
     pub fn note_clip(&self, speaker_idx: usize) {
+        self.last_clip.store(speaker_idx as i32, Ordering::Relaxed);
+        self.clip_count.fetch_add(1, Ordering::Release);
         self.clip_pending
             .store(speaker_idx as i32, Ordering::Relaxed);
     }

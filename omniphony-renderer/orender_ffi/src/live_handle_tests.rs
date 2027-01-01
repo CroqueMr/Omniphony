@@ -403,3 +403,27 @@ fn sessions_can_be_created_and_destroyed_in_turn() {
         assert!(orender_create(ptr::null()).is_null());
     }
 }
+
+#[test]
+fn gain_updates_preserve_hold_and_leave_the_clip_indicator_intact() {
+    let s = session();
+    let mut gain = std::mem::MaybeUninit::uninit();
+    // SAFETY: this test owns a live session and storage for the returned meter.
+    unsafe {
+        let control = (&*(s.handle as *const Engine)).renderer_control();
+        control.note_clip(2);
+        assert_eq!(orender_set_gain(s.handle, f32::NAN, 1, 0, -1.0), -1);
+        assert_eq!(orender_set_gain(s.handle, 13.0, 1, 1, -1.0), -1);
+        assert_eq!(orender_set_gain(s.handle, 2.0, 1, 1, -15.0), -1);
+        assert_eq!(orender_set_gain(s.handle, -3.0, 1, 1, -1.0), 1);
+        assert_eq!(orender_set_gain(s.handle, 4.0, 0, 1, -2.0), 1);
+        assert_eq!(orender_read_gain(s.handle, gain.as_mut_ptr()), 1);
+        let gain = gain.assume_init();
+        assert!((gain.master_db + 3.0).abs() < 1e-4);
+        assert_eq!(gain.ceiling_db, -2.0);
+        assert_eq!((gain.clips, gain.last_channel), (1, 2));
+        assert_eq!(control.take_clip_pending(), Some(2));
+        let _held = control.live.write();
+        assert_eq!(orender_set_gain(s.handle, 2.0, 1, 1, -1.0), 0);
+    }
+}
