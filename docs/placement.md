@@ -12,6 +12,13 @@ Engine: `renderer/src/placement.rs` (the state) and
 `orender_engine/src/virtual_bed.rs` (the resolution). Contract background:
 [channel-object-contract.md](channel-object-contract.md) ("Declared poses").
 
+## Stereo PCM output
+
+An explicit FL, FR pair can receive labelled PCM directly. Neither channel
+needs a third output. The pair does not form a VBAP triangle. Spatial
+objects use the existing directional fallback. This does not change the
+stereo preset or the validation of other incomplete layouts.
+
 ## The three modes
 
 | Mode | A virtualised channel becomes | Its nominal position comes from |
