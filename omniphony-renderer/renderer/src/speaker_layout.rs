@@ -768,7 +768,11 @@ impl SpeakerLayout {
             anyhow::bail!("Speaker layout must contain at least one speaker");
         }
 
-        if self.speakers.len() < 3 {
+        // Labelled stereo beds need no VBAP triangle. Non-bed sources
+        // use the renderer's existing directional fallback for a pair.
+        let stereo = matches!(self.speakers.as_slice(), [left, right]
+            if left.name == "FL" && right.name == "FR" && left.spatialize && right.spatialize);
+        if self.speakers.len() < 3 && !stereo {
             anyhow::bail!(
                 "VBAP requires at least 3 speakers, found {}",
                 self.speakers.len()
@@ -1225,12 +1229,19 @@ mod tests {
         ]);
         assert!(layout.is_ok());
 
-        // Too few speakers
-        let layout = SpeakerLayout::from_speakers(vec![
+        let stereo = SpeakerLayout::from_speakers(vec![
             Speaker::new("FL", -30.0, 0.0),
             Speaker::new("FR", 30.0, 0.0),
         ]);
-        assert!(layout.is_err());
+        assert_eq!(stereo.unwrap().speakers.len(), 2);
+
+        // Too few speakers
+        assert!(SpeakerLayout::from_speakers(vec![Speaker::new("FL", -30.0, 0.0)]).is_err());
+        assert!(SpeakerLayout::from_speakers(vec![
+            Speaker::new("FL", -30.0, 0.0),
+            Speaker::new("C", 0.0, 0.0),
+        ])
+        .is_err());
 
         // Duplicate names
         let layout = SpeakerLayout::from_speakers(vec![
